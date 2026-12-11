@@ -11,3 +11,4 @@ venv/
 # Generated plots and example images
 example_*.png
 function_plot.*
+!function_plot.svg
