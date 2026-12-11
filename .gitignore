@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+
+.venv/
+venv/
+
+.DS_Store
+.idea/
+.vscode/
+
+# Generated plots and example images
+example_*.png
+function_plot.*
