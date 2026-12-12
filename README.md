@@ -1,90 +1,111 @@
-# Function Plotter
+# 函数绘图器
 
-为了帮助小朋友理解二次函数长什么样，做了一个使用 Python 开发的交互式函数绘图工具，支持一次函数、二次函数、
-三次函数和简单分式函数。 全部代码基于Codex Cli + DS-4.1-Flash 完成。
+一个运行在浏览器中的交互式函数绘图工具。公式输入、解析、计算和绘图全部由
+JavaScript 在本地完成，支持一次函数、二次函数、三次函数和简单分式函数。
 
-输入 `y=x^3-3x+1`、`y=1/x` 等表达式，即可绘制函数图像，并自动标注
-与 x 轴、y 轴的交点、二次函数顶点、对称轴和竖直渐近线。
+## 使用
 
-浏览器界面使用 SVG 矢量渲染，在高分辨率屏幕上仍然清晰；命令行模式支持
-导出高清 PNG、SVG 和 PDF 图片。项目使用 Python、SymPy、NumPy 和
-Matplotlib 构建。
-
-![Function Plotter 示例](function_plot.svg)
-
-## 安装
-
-```bash
-python3 -m pip install -r requirements.txt
-```
-
-## 交互式使用
+直接启动本地页面：
 
 ```bash
 python3 function_plotter.py
 ```
 
-程序会启动一个仅监听本机的绘图服务，并在浏览器中打开交互页面。
-浏览器直接显示 SVG 矢量图像，因此在高分屏显示器上曲线、文字和刻度也会保持清晰。
-页面关闭后，在终端按 `Ctrl+C` 停止本地服务。
+也可以直接用浏览器打开 `web/index.html`。所有前端依赖均已放在
+`web/vendor` 中，不需要联网或 CDN。
 
-界面支持：
-
-- 一次函数、二次函数、三次函数和简单分式函数
-- 自动选择合适的 x 范围，也可以手动输入范围
-- 交点以实心圆点直接绘制在 x 轴或 y 轴上，并在点旁标出坐标
-- 二次函数的顶点、对称轴，以及分式函数的竖直渐近线
-- 命令行模式可保存 300 DPI 的 PNG/JPEG，或 SVG/PDF 矢量图
-
-浏览器页面中的“保存 SVG”按钮可以直接下载当前矢量图。
-
-也可以预先填入表达式：
+预先填入公式：
 
 ```bash
-python3 function_plotter.py "y=2x+1"
-python3 function_plotter.py "y=x^3-3x+1"
-python3 function_plotter.py "y=1/x"
+python3 function_plotter.py "y=x^2-3x+2"
+python3 function_plotter.py "y=x^2-3x+2" "y=2x-1"
 ```
 
-## 命令行保存图片
+## 最终功能
 
-指定 `--save` 后会使用命令行模式，不会打开交互窗口：
+### 公式输入
 
-```bash
-python3 function_plotter.py "y=x^2-2x-3" --save parabola.png --no-show
-python3 function_plotter.py "y=1/x" --save reciprocal.png --no-show
-python3 function_plotter.py "y=x^2-3x+2" --xmin -5 --xmax 5 --save quadratic.png
-```
+- 使用 MathLive 数学公式编辑器，支持外部“数学键盘”。
+- 支持两个函数，第二个函数可以留空。
+- 支持隐式乘法，例如 `2x`、`2(x+1)`、`(x+1)(x-2)`。
+- 支持 `x^2`、`x²` 和简单分式，例如 `1/x`。
+- 示例按钮会根据当前聚焦的公式框填入内容。
 
-`--no-show` 表示保存图片但不打开 Matplotlib 绘图窗口。
+### 页面布局
 
-如果确实需要使用旧的 Tkinter 窗口，可以运行：
+- 标题、自动范围、公式输入和绘制按钮位于同一顶部工具栏。
+- “函数绘图器”标题包含简短说明和所用 JavaScript 组件名称。
+- 标题区域和整体公式输入区域使用独立圆角框。
+- 公式输入区域会随页面宽度自适应，其他控件保持固定尺寸。
+- “绘制图像”按钮紧邻公式输入框右侧。
 
-```bash
-python3 function_plotter.py --tk
-```
+### 绘图规则
 
-旧窗口在部分 macOS Retina 屏幕上可能略模糊，默认的浏览器 SVG 模式没有这个问题。
+- x 轴和 y 轴使用相同的单位比例。
+- 每次绘制都以原点为中心，并根据关键点自动调整缩放。
+- 坐标轴使用整数刻度，不显示 `2.5` 等小数刻度。
+- 网格线为浅色虚线，坐标轴为深蓝色实线并使用短刻度。
+- 自动标记最低点、最高点和坐标轴交点。
+- 自动标记只显示坐标，例如 `(-1,3)`，不显示“交点”“最高点”等文字。
+- 坐标文字紧贴对应圆点，同时避开坐标轴和曲线。
+- 点击绘图区显示鼠标位置的 `(x,y)` 坐标。
 
-支持的输入示例：
+### 交互
+
+- 鼠标滚轮缩放、拖动平移。
+- 支持放大、缩小和恢复适应范围。
+- SVG 矢量缩放，放大后曲线、刻度和文字保持清晰。
+- 可保存当前 SVG。
+
+## 支持的公式
 
 ```text
-y=2x+3
-f(x)=3x-1
-y=x^2
-y=x^2-4
-y=-2x^2+4x+1
-y=(x+1)(x-3)
-y=x^3-3x+1
-y=x^3-x
-y=1/x
-y=(x+1)/(x-2)
+2x+3
+3x-1
+x^2
+x^2-4
+-2x^2+4x+1
+(x+1)(x-3)
+x^3-3x+1
+x^3-x
+1/x
+(x+1)/(x-2)
 ```
 
-`2x`、`2(x+1)`、`x²` 和 `x^2` 都可以识别。等号可以省略，直接输入
-`x^2-2x+1` 也可以。整式和分式的分子、分母最高支持三次多项式。
+等号可以省略。整式最高支持三次；分式的分子和分母最高支持三次多项式。
+
+## 命令行导出
+
+命令行模式继续使用 Python 和 Matplotlib，可导出 PNG、JPEG、SVG 或 PDF：
+
+```bash
+python3 function_plotter.py "y=x^2-3x+2" --save parabola.png --no-show
+python3 function_plotter.py "y=1/x" --save reciprocal.png --no-show
+python3 function_plotter.py "y=x^2-3x+2" "y=2x-1" --save compare.png --no-show
+```
+
+安装 Python 依赖：
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+## 测试
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## 浏览器端依赖
+
+| 组件 | 用途 | 许可证 |
+| --- | --- | --- |
+| [MathLive](https://github.com/arnog/mathlive) | 数学公式编辑 | MIT |
+| [math.js](https://github.com/josdejong/mathjs) | 公式解析和计算 | Apache-2.0 |
+| [JSXGraph](https://github.com/jsxgraph/jsxgraph) | SVG 交互绘图 | MIT |
+
+许可证原文位于 `web/vendor` 对应目录。
 
 ## License
 
-This project is licensed under the Apache License 2.0.
-See [LICENSE](LICENSE) for the full license text.
+本项目使用 Apache License 2.0，详情见 `LICENSE`。

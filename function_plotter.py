@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot a polynomial of degree up to three or a simple rational function.
+"""Plot one or two polynomials or simple rational functions on shared axes.
 
 Examples:
     python3 function_plotter.py "y=2x+1"
@@ -7,13 +7,14 @@ Examples:
     python3 function_plotter.py "f(x)=-x^2+2x+1" --save parabola.png --no-show
     python3 function_plotter.py "y=x^3-3x+1" --save cubic.png --no-show
     python3 function_plotter.py "y=1/x" --save reciprocal.png --no-show
+    python3 function_plotter.py "y=x^2-3x+2" "y=2x-1" --save compare.png --no-show
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,9 @@ from sympy.parsing.sympy_parser import (
 X = sp.Symbol("x", real=True)
 INTERACTIVE_DPI = 100
 EXPORT_DPI = 300
+MAX_FUNCTIONS = 2
+FUNCTION_COLORS = ("#1667d9", "#d1495b")
+FUNCTION_COLOR_NAMES = ("蓝色", "红色")
 PARSE_TRANSFORMS = standard_transformations + (
     convert_xor,
     implicit_multiplication_application,
@@ -229,6 +233,20 @@ def parse_function(text: str) -> FunctionInfo:
     )
 
 
+def parse_functions(expressions: Sequence[str]) -> tuple[FunctionInfo, ...]:
+    """Parse one or two non-empty function expressions for a shared plot."""
+    cleaned = [
+        expression.strip()
+        for expression in expressions
+        if expression.strip()
+    ]
+    if not cleaned:
+        raise ExpressionError("请至少输入一个函数。")
+    if len(cleaned) > MAX_FUNCTIONS:
+        raise ExpressionError(f"同一个图上最多可以绘制 {MAX_FUNCTIONS} 个函数。")
+    return tuple(parse_function(expression) for expression in cleaned)
+
+
 def _number(value: sp.Expr, digits: int = 6) -> str:
     """Format a symbolic or numeric value compactly."""
     approximated = sp.N(value, digits + 3)
@@ -320,6 +338,31 @@ def suggested_x_range(info: FunctionInfo) -> tuple[float, float]:
     return vertex_x - half_width, vertex_x + half_width
 
 
+def suggested_range_for_functions(
+    infos: Sequence[FunctionInfo],
+) -> tuple[float, float]:
+    """Choose one x range that contains useful parts of every function."""
+    if not infos:
+        raise ValueError("至少需要一个函数才能选择显示范围。")
+    if len(infos) == 1:
+        return suggested_x_range(infos[0])
+
+    feature_xs: list[float] = []
+    for info in infos:
+        feature_xs.extend(float(root) for root in info.roots)
+        feature_xs.extend(float(value) for value in info.singularities)
+        if info.vertex is not None:
+            feature_xs.append(float(info.vertex[0]))
+        if info.y_intercept is not None:
+            feature_xs.append(0.0)
+
+    if not feature_xs:
+        return -10.0, 10.0
+    center = (min(feature_xs) + max(feature_xs)) / 2
+    half_width = max(5.0, (max(feature_xs) - min(feature_xs)) / 2 + 2)
+    return center - half_width, center + half_width
+
+
 def describe(info: FunctionInfo) -> str:
     """Return a concise description of the parsed function."""
     lines = [
@@ -357,62 +400,157 @@ def describe(info: FunctionInfo) -> str:
     return "\n".join(lines)
 
 
-def draw_function(
+def describe_functions(infos: Sequence[FunctionInfo]) -> str:
+    """Describe one or more functions on a shared plot."""
+    if len(infos) == 1:
+        return describe(infos[0])
+    return "\n\n".join(
+        f"函数 {index}（{FUNCTION_COLOR_NAMES[index - 1]}）：\n{describe(info)}"
+        for index, info in enumerate(infos, start=1)
+    )
+
+
+def draw_functions(
     ax,
-    info: FunctionInfo,
+    infos: Sequence[FunctionInfo],
     xmin: float = -10,
     xmax: float = 10,
     *,
     samples: int = 1000,
 ):
-    """Draw the function on an existing Matplotlib axes."""
+    """Draw functions with one equal display length per x- and y-unit."""
     if xmin >= xmax:
         raise ValueError("--xmin 必须小于 --xmax。")
     if samples < 50:
         raise ValueError("--samples 至少应为 50。")
+    if not infos:
+        raise ValueError("至少需要一个函数才能绘制图像。")
+    if len(infos) > MAX_FUNCTIONS:
+        raise ValueError(f"同一个图上最多可以绘制 {MAX_FUNCTIONS} 个函数。")
 
     import numpy as np
-    from matplotlib.ticker import FuncFormatter
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     ax.clear()
-    func = sp.lambdify(X, info.expression, modules=["numpy"])
-
-    singularities = sorted(
-        float(value)
-        for value in info.singularities
-        if xmin < float(value) < xmax
-    )
-    boundaries = [xmin, *singularities, xmax]
     all_visible_ys: list[float] = []
-    labelled = False
+    visible_y_intercepts: list[float] = []
+    asymptote_labelled = False
+    vertex_labelled = False
 
-    # Sample and draw each continuous interval separately so that vertical
-    # asymptotes are not connected by an incorrect straight line.
-    for left, right in zip(boundaries, boundaries[1:]):
-        width = right - left
-        if width <= 1e-12:
-            continue
-        edge_padding = width * 1e-5
-        segment_left = left if left == xmin else left + edge_padding
-        segment_right = right if right == xmax else right - edge_padding
-        segment_samples = max(50, int(samples * width / (xmax - xmin)))
-        xs = np.linspace(segment_left, segment_right, segment_samples)
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            ys = np.asarray(func(xs), dtype=float)
-        if ys.ndim == 0:
-            ys = np.full_like(xs, float(ys), dtype=float)
+    for function_index, info in enumerate(infos):
+        color = FUNCTION_COLORS[function_index]
+        func = sp.lambdify(X, info.expression, modules=["numpy"])
+        singularities = sorted(
+            float(value)
+            for value in info.singularities
+            if xmin < float(value) < xmax
+        )
+        boundaries = [xmin, *singularities, xmax]
+        labelled = False
 
-        finite = np.isfinite(ys)
-        if finite.any():
-            ax.plot(
-                xs[finite],
-                ys[finite],
-                color="#1667d9",
-                linewidth=2.5,
-                label=None if labelled else "function",
+        # Sample each continuous interval separately so that a vertical
+        # asymptote is not connected by an incorrect straight line.
+        for left, right in zip(boundaries, boundaries[1:]):
+            width = right - left
+            if width <= 1e-12:
+                continue
+            edge_padding = width * 1e-5
+            segment_left = left if left == xmin else left + edge_padding
+            segment_right = right if right == xmax else right - edge_padding
+            segment_samples = max(50, int(samples * width / (xmax - xmin)))
+            xs = np.linspace(segment_left, segment_right, segment_samples)
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                ys = np.asarray(func(xs), dtype=float)
+            if ys.ndim == 0:
+                ys = np.full_like(xs, float(ys), dtype=float)
+
+            finite = np.isfinite(ys)
+            if finite.any():
+                equation_label = (
+                    rf"$f_{function_index + 1}: y = {sp.latex(info.expression)}$"
+                    if len(infos) > 1
+                    else rf"$y = {sp.latex(info.expression)}$"
+                )
+                ax.plot(
+                    xs[finite],
+                    ys[finite],
+                    color=color,
+                    linewidth=2.5,
+                    label=None if labelled else equation_label,
+                )
+                labelled = True
+                all_visible_ys.extend(ys[finite].tolist())
+
+        for singularity in singularities:
+            ax.axvline(
+                singularity,
+                color=color,
+                linestyle="--",
+                linewidth=1.3,
+                alpha=0.65,
+                label=None if asymptote_labelled else "vertical asymptote",
             )
-            labelled = True
-            all_visible_ys.extend(ys[finite].tolist())
+            asymptote_labelled = True
+
+        if info.vertex is not None:
+            vertex_x = float(info.vertex[0])
+            vertex_y = float(info.vertex[1])
+            if xmin <= vertex_x <= xmax:
+                ax.axvline(
+                    vertex_x,
+                    color=color,
+                    linestyle=":",
+                    linewidth=1.5,
+                    label=None if vertex_labelled else "axis of symmetry / vertex",
+                )
+                ax.scatter(
+                    [vertex_x],
+                    [vertex_y],
+                    color=color,
+                    edgecolors="white",
+                    linewidths=1.2,
+                    zorder=5,
+                )
+                vertex_labelled = True
+
+        visible_roots = [
+            float(root) for root in info.roots if xmin <= float(root) <= xmax
+        ]
+        y_intercept_visible = (
+            info.y_intercept is not None and xmin <= 0 <= xmax
+        )
+        if y_intercept_visible:
+            visible_y_intercepts.append(float(info.y_intercept))
+        origin_is_root = (
+            y_intercept_visible
+            and abs(float(info.y_intercept)) < 1e-12
+            and any(abs(root) < 1e-12 for root in visible_roots)
+        )
+
+        if visible_roots:
+            ax.scatter(
+                visible_roots,
+                [0] * len(visible_roots),
+                color=color,
+                edgecolors="white",
+                linewidths=1.6,
+                s=65,
+                zorder=9,
+                clip_on=False,
+            )
+
+        if y_intercept_visible and not origin_is_root:
+            y_intercept = float(info.y_intercept)
+            ax.scatter(
+                [0],
+                [y_intercept],
+                color=color,
+                edgecolors="white",
+                linewidths=1.6,
+                s=65,
+                zorder=9,
+                clip_on=False,
+            )
 
     # Put the spines, tick marks, and tick labels on the coordinate axes
     # through the origin instead of on the left and bottom plot borders.
@@ -432,6 +570,12 @@ def draw_function(
         colors="#444444",
         pad=4,
     )
+    ax.xaxis.set_major_locator(
+        MaxNLocator(nbins=20, integer=True, steps=[1, 2, 5, 10])
+    )
+    ax.yaxis.set_major_locator(
+        MaxNLocator(nbins=20, integer=True, steps=[1, 2, 5, 10])
+    )
     ax.xaxis.set_major_formatter(
         FuncFormatter(
             lambda value, _position: "" if abs(value) < 1e-12 else f"{value:g}"
@@ -440,148 +584,26 @@ def draw_function(
     ax.set_axisbelow(True)
     ax.grid(True, linestyle="--", alpha=0.35)
 
-    for index, singularity in enumerate(singularities):
-        ax.axvline(
-            singularity,
-            color="#777777",
-            linestyle="--",
-            linewidth=1.4,
-            alpha=0.8,
-            label="vertical asymptote" if index == 0 else None,
-        )
-
-    if info.vertex is not None:
-        vertex_x = float(info.vertex[0])
-        vertex_y = float(info.vertex[1])
-        if xmin <= vertex_x <= xmax:
-            ax.axvline(
-                vertex_x,
-                color="#d94841",
-                linestyle=":",
-                linewidth=1.5,
-                label="axis of symmetry",
-            )
-            ax.scatter(
-                [vertex_x],
-                [vertex_y],
-                color="#d94841",
-                edgecolors="white",
-                linewidths=1.2,
-                zorder=5,
-                label="vertex",
-            )
-
-    visible_root_exprs = [
-        root for root in info.roots if xmin <= float(root) <= xmax
-    ]
-    visible_roots = [float(root) for root in visible_root_exprs]
-    y_intercept_visible = (
-        info.y_intercept is not None and xmin <= 0 <= xmax
-    )
-    shared_origin = (
-        y_intercept_visible
-        and abs(float(info.y_intercept)) < 1e-12
-        and any(abs(root) < 1e-12 for root in visible_roots)
-    )
-
-    if visible_roots:
-        ax.scatter(
-            visible_roots,
-            [0] * len(visible_roots),
-            color="#e09f1f",
-            edgecolors="white",
-            linewidths=1.6,
-            s=65,
-            zorder=9,
-            clip_on=False,
-            label="x-axis point(s)",
-        )
-
-    x_center = (xmin + xmax) / 2
-    for index, (root_value, root_expression) in enumerate(
-        zip(visible_roots, visible_root_exprs)
-    ):
-        horizontal_offset = 8 if root_value <= x_center else -8
-        vertical_offset = 9 if index % 2 == 0 else -17
-        if shared_origin and abs(root_value) < 1e-12:
-            coordinate_text = "(0, 0)\nx / y-intercept"
-        else:
-            coordinate_text = f"({_number(root_expression, 5)}, 0)"
-        ax.annotate(
-            coordinate_text,
-            (root_value, 0),
-            xytext=(horizontal_offset, vertical_offset),
-            textcoords="offset points",
-            ha="left" if horizontal_offset > 0 else "right",
-            va="bottom" if vertical_offset > 0 else "top",
-            fontsize=9,
-            color="#7a5700",
-            zorder=10,
-            bbox={
-                "boxstyle": "round,pad=0.2",
-                "facecolor": "white",
-                "edgecolor": "none",
-                "alpha": 0.8,
-            },
-            arrowprops={
-                "arrowstyle": "-",
-                "color": "#a87c10",
-                "linewidth": 0.8,
-                "shrinkA": 2,
-                "shrinkB": 4,
-            },
-        )
-
-    if y_intercept_visible and not shared_origin:
-        ax.scatter(
-            [0],
-            [float(info.y_intercept)],
-            color="#3a9d5d",
-            edgecolors="white",
-            linewidths=1.6,
-            s=65,
-            zorder=9,
-            clip_on=False,
-            label="y-axis point",
-        )
-        ax.annotate(
-            f"(0, {_number(info.y_intercept, 5)})",
-            (0, float(info.y_intercept)),
-            xytext=(8, 22),
-            textcoords="offset points",
-            ha="left",
-            va="bottom",
-            fontsize=9,
-            color="#1f6f3d",
-            zorder=10,
-            bbox={
-                "boxstyle": "round,pad=0.2",
-                "facecolor": "white",
-                "edgecolor": "none",
-                "alpha": 0.8,
-            },
-            arrowprops={
-                "arrowstyle": "-",
-                "color": "#368b55",
-                "linewidth": 0.8,
-                "shrinkA": 2,
-                "shrinkB": 4,
-            },
-        )
-
     ax.margins(y=0.14)
     ax.set_xlim(xmin, xmax)
-    if info.kind == "分式函数" and all_visible_ys:
+    if any(info.kind == "分式函数" for info in infos) and all_visible_ys:
         low, high = np.percentile(all_visible_ys, [5, 95])
-        low = min(float(low), 0.0)
-        high = max(float(high), 0.0)
-        if y_intercept_visible:
-            low = min(low, float(info.y_intercept))
-            high = max(high, float(info.y_intercept))
+        low = min(float(low), 0.0, *visible_y_intercepts)
+        high = max(float(high), 0.0, *visible_y_intercepts)
         span = high - low
         padding = max(span * 0.18, 1.0)
         ax.set_ylim(low - padding, high + padding)
-    ax.set_title(rf"$y = {sp.latex(info.expression)}$", fontsize=16, pad=14)
+
+    # Keep one unit on the x-axis exactly as long as one unit on the y-axis.
+    # "box" lets Matplotlib resize the plot area instead of changing the scale
+    # when a second function needs a taller or shorter y-range.
+    ax.set_aspect("equal", adjustable="box", anchor="C")
+
+    if len(infos) == 1:
+        title = rf"$y = {sp.latex(infos[0].expression)}$"
+    else:
+        title = "Two functions on one coordinate system"
+    ax.set_title(title, fontsize=16, pad=14)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     ax.annotate(
@@ -607,12 +629,24 @@ def draw_function(
         color="#333333",
     )
     if ax.get_legend_handles_labels()[0]:
-        ax.legend(loc="best", frameon=False)
+        ax.legend(loc="best", frameon=False, fontsize=9)
     return ax
 
 
-def plot_function(
+def draw_function(
+    ax,
     info: FunctionInfo,
+    xmin: float = -10,
+    xmax: float = 10,
+    *,
+    samples: int = 1000,
+):
+    """Draw a single function while preserving the original public API."""
+    return draw_functions(ax, (info,), xmin=xmin, xmax=xmax, samples=samples)
+
+
+def plot_functions(
+    infos: Sequence[FunctionInfo],
     xmin: float = -10,
     xmax: float = 10,
     *,
@@ -620,7 +654,7 @@ def plot_function(
     show: bool = True,
     samples: int = 1000,
 ):
-    """Render the function and optionally save it to an image."""
+    """Render one or two functions and optionally save the image."""
     import matplotlib
 
     if not show:
@@ -629,7 +663,7 @@ def plot_function(
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(9, 6), dpi=INTERACTIVE_DPI)
-    draw_function(ax, info, xmin=xmin, xmax=xmax, samples=samples)
+    draw_functions(ax, infos, xmin=xmin, xmax=xmax, samples=samples)
     fig.tight_layout()
 
     if save_path is not None:
@@ -653,7 +687,29 @@ def plot_function(
     return fig
 
 
-def launch_tk_gui(initial_expression: str | None = None) -> None:
+def plot_function(
+    info: FunctionInfo,
+    xmin: float = -10,
+    xmax: float = 10,
+    *,
+    save_path: str | Path | None = None,
+    show: bool = True,
+    samples: int = 1000,
+):
+    """Render a single function while preserving the original public API."""
+    return plot_functions(
+        (info,),
+        xmin=xmin,
+        xmax=xmax,
+        save_path=save_path,
+        show=show,
+        samples=samples,
+    )
+
+
+def launch_tk_gui(
+    initial_expressions: Sequence[str] | str | None = None,
+) -> None:
     """Open an interactive Tkinter window with an embedded plot."""
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -661,10 +717,14 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     from matplotlib.figure import Figure
 
+    if isinstance(initial_expressions, str):
+        initial_expressions = [initial_expressions]
+    initial_values = list(initial_expressions or ["y=x^2-3x+2"])[:MAX_FUNCTIONS]
+
     class FunctionPlotterApp:
         def __init__(self, root: tk.Tk) -> None:
             self.root = root
-            self.current_info: FunctionInfo | None = None
+            self.current_infos: tuple[FunctionInfo, ...] = ()
             self.current_range: tuple[float, float] | None = None
 
             root.title("函数绘图器")
@@ -695,7 +755,7 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
 
             ttk.Label(
                 container,
-                text="一次 / 二次 / 三次 / 分式函数绘图器",
+                text="函数绘图器（最多同时绘制两个函数）",
                 font=("TkDefaultFont", 20, "bold"),
             ).grid(row=0, column=0, sticky="w", pady=(0, 12))
 
@@ -703,9 +763,11 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
             controls.grid(row=1, column=0, sticky="ew")
             controls.columnconfigure(1, weight=1)
 
-            ttk.Label(controls, text="函数：").grid(row=0, column=0, sticky="w")
+            ttk.Label(controls, text="函数 1：").grid(
+                row=0, column=0, sticky="w"
+            )
             self.expression_var = tk.StringVar(
-                value=initial_expression or "y=x^2-3x+2"
+                value=initial_values[0]
             )
             self.expression_entry = ttk.Entry(
                 controls,
@@ -717,6 +779,22 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
             )
             self.expression_entry.bind("<Return>", self.plot)
 
+            ttk.Label(controls, text="函数 2：").grid(
+                row=1, column=0, sticky="w", pady=(6, 0)
+            )
+            self.second_expression_var = tk.StringVar(
+                value=initial_values[1] if len(initial_values) > 1 else ""
+            )
+            self.second_expression_entry = ttk.Entry(
+                controls,
+                textvariable=self.second_expression_var,
+                font=("Menlo", 14),
+            )
+            self.second_expression_entry.grid(
+                row=1, column=1, sticky="ew", padx=(4, 10), pady=(6, 0), ipady=4
+            )
+            self.second_expression_entry.bind("<Return>", self.plot)
+
             ttk.Button(
                 controls, text="绘制图像", command=self.plot, width=12
             ).grid(row=0, column=2, padx=(0, 6))
@@ -726,7 +804,7 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
             self.save_button.grid(row=0, column=3)
 
             options = ttk.Frame(controls)
-            options.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+            options.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(10, 0))
             ttk.Label(options, text="x 范围：").pack(side="left")
             self.xmin_var = tk.StringVar(value="-10")
             self.xmax_var = tk.StringVar(value="10")
@@ -751,7 +829,7 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
             ).pack(side="left", padx=(14, 0))
 
             examples = ttk.Frame(controls)
-            examples.grid(row=2, column=0, columnspan=4, sticky="w", pady=(10, 0))
+            examples.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
             ttk.Label(examples, text="快速示例：").pack(side="left")
             for label, expression in (
                 ("一次函数", "y=2x+1"),
@@ -785,7 +863,7 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
             info_frame.rowconfigure(0, weight=1)
             self.details = tk.Text(
                 info_frame,
-                height=5,
+                height=9,
                 wrap="word",
                 borderwidth=0,
                 padx=8,
@@ -811,22 +889,28 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
 
         def plot(self, _event=None) -> None:
             try:
-                info = parse_function(self.expression_var.get())
+                infos = parse_functions(
+                    (
+                        self.expression_var.get(),
+                        self.second_expression_var.get(),
+                    )
+                )
                 if self.auto_range_var.get():
-                    xmin, xmax = suggested_x_range(info)
+                    xmin, xmax = suggested_range_for_functions(infos)
                     self.xmin_var.set(f"{xmin:g}")
                     self.xmax_var.set(f"{xmax:g}")
                 else:
                     xmin = float(self.xmin_var.get())
                     xmax = float(self.xmax_var.get())
 
-                draw_function(self.ax, info, xmin=xmin, xmax=xmax)
+                draw_functions(self.ax, infos, xmin=xmin, xmax=xmax)
                 self.figure.tight_layout()
                 self.canvas.draw_idle()
-                self.current_info = info
+                self.current_infos = infos
                 self.current_range = (xmin, xmax)
                 self.set_details(
-                    f"{describe(info)}\n显示范围：x ∈ [{xmin:g}, {xmax:g}]"
+                    f"{describe_functions(infos)}\n"
+                    f"显示范围：x ∈ [{xmin:g}, {xmax:g}]"
                 )
             except (ExpressionError, ValueError, TypeError) as exc:
                 messagebox.showerror("无法绘制", str(exc), parent=self.root)
@@ -838,7 +922,7 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
             self.details.configure(state="disabled")
 
         def save_image(self) -> None:
-            if self.current_info is None:
+            if not self.current_infos:
                 messagebox.showinfo("提示", "请先绘制函数。", parent=self.root)
                 return
             filename = filedialog.asksaveasfilename(
@@ -877,14 +961,16 @@ def launch_tk_gui(initial_expression: str | None = None) -> None:
     root.mainloop()
 
 
-def render_function_svg(
-    info: FunctionInfo,
+def render_functions_svg(
+    infos: Sequence[FunctionInfo],
     xmin: float,
     xmax: float,
     *,
     samples: int = 1000,
 ) -> str:
-    """Render a function to scalable SVG for crisp on-screen display."""
+    """Render one or two functions to scalable SVG for crisp display."""
+    import json
+    from html import escape
     from io import BytesIO
 
     from matplotlib.backends.backend_svg import FigureCanvasSVG
@@ -893,289 +979,113 @@ def render_function_svg(
     figure = Figure(figsize=(10, 6.2), dpi=100, facecolor="white")
     FigureCanvasSVG(figure)
     axes = figure.add_subplot(111)
-    draw_function(axes, info, xmin=xmin, xmax=xmax, samples=samples)
+    draw_functions(axes, infos, xmin=xmin, xmax=xmax, samples=samples)
     figure.tight_layout()
+    figure.canvas.draw()
+
+    # Include the data-to-SVG mapping so the browser can turn a click into a
+    # coordinate, including after the SVG has been zoomed or panned.
+    axes_x, axes_y, axes_width, axes_height = axes.bbox.bounds
+    svg_scale = 72 / figure.dpi
+    coordinate_metadata = {
+        "xmin": float(axes.get_xlim()[0]),
+        "xmax": float(axes.get_xlim()[1]),
+        "ymin": float(axes.get_ylim()[0]),
+        "ymax": float(axes.get_ylim()[1]),
+        "bbox": [
+            float(axes_x * svg_scale),
+            float((figure.bbox.height - axes_y - axes_height) * svg_scale),
+            float(axes_width * svg_scale),
+            float(axes_height * svg_scale),
+        ],
+    }
 
     output = BytesIO()
     figure.savefig(
         output,
         format="svg",
-        bbox_inches="tight",
         facecolor="white",
     )
     svg = output.getvalue().decode("utf-8")
     if svg.startswith("<?xml"):
         svg = svg.split("?>", 1)[1].lstrip()
+    metadata = (
+        '<metadata id="function-plot-metadata">'
+        f"{escape(json.dumps(coordinate_metadata), quote=False)}"
+        "</metadata>"
+    )
+    svg = re.sub(
+        r"(<svg\b[^>]*>)",
+        lambda match: f"{match.group(1)}{metadata}",
+        svg,
+        count=1,
+    )
     return svg
 
 
-def launch_gui(initial_expression: str | None = None) -> None:
-    """Open a local browser UI that displays the plot as crisp SVG."""
+def render_function_svg(
+    info: FunctionInfo,
+    xmin: float,
+    xmax: float,
+    *,
+    samples: int = 1000,
+) -> str:
+    """Render a single function while preserving the original public API."""
+    return render_functions_svg(
+        (info,),
+        xmin,
+        xmax,
+        samples=samples,
+    )
+
+
+def launch_gui(
+    initial_expressions: Sequence[str] | str | None = None,
+) -> None:
+    """Serve the browser-only formula editor and interactive plotter."""
     import json
+    import mimetypes
     import threading
     import urllib.parse
     import webbrowser
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    page = r"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>函数绘图器</title>
-  <style>
-    :root {
-      color-scheme: light;
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC",
-                   "Microsoft YaHei", sans-serif;
-      color: #1e2933;
-      background: #eef2f5;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-width: 720px; }
-    main {
-      height: 100vh;
-      display: grid;
-      grid-template-rows: auto auto minmax(0, 1fr) auto;
-      gap: 6px;
-      padding: 8px 14px 8px;
-    }
-    header { display: flex; justify-content: space-between; align-items: center; }
-    h1 { margin: 0; font-size: 18px; letter-spacing: .01em; }
-    header p { margin: 1px 0 0; color: #667784; font-size: 11.5px; }
-    .badge {
-      padding: 3px 9px;
-      border-radius: 999px;
-      color: #17633d;
-      background: #dff3e7;
-      font-size: 11px;
-      font-weight: 600;
-    }
-    .controls, .plot-card, .info {
-      background: white;
-      border: 1px solid #dce3e8;
-      border-radius: 10px;
-      box-shadow: 0 2px 8px rgba(30, 41, 51, .05);
-    }
-    .controls { padding: 6px 10px; }
-    .expression-row {
-      display: grid;
-      grid-template-columns: auto minmax(240px, 1fr) auto auto;
-      align-items: center;
-      gap: 6px;
-    }
-    label { font-size: 13px; color: #526570; }
-    input[type="text"], input[type="number"] {
-      height: 32px;
-      border: 1px solid #cbd7df;
-      border-radius: 8px;
-      padding: 0 10px;
-      font: 14px ui-monospace, "SFMono-Regular", Menlo, monospace;
-      color: #17242c;
-      background: #fbfdfe;
-      outline: none;
-    }
-    input[type="text"]:focus, input[type="number"]:focus {
-      border-color: #2d7dd2;
-      box-shadow: 0 0 0 3px rgba(45, 125, 210, .13);
-    }
-    input[type="number"] { width: 82px; }
-    input:disabled { color: #8796a0; background: #eef2f4; }
-    button {
-      height: 32px;
-      padding: 0 12px;
-      border: 1px solid #c9d4dc;
-      border-radius: 8px;
-      background: #fff;
-      color: #24343e;
-      font: inherit;
-      cursor: pointer;
-    }
-    button:hover { background: #f2f7fb; }
-    button:disabled { opacity: .5; cursor: default; }
-    button.primary { color: white; background: #1769c2; border-color: #1769c2; }
-    button.primary:hover { background: #1058a5; }
-    .options {
-      margin-top: 5px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .check { display: inline-flex; align-items: center; gap: 5px; }
-    .examples { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-    .examples button { height: 25px; padding: 0 8px; font-size: 11px; }
-    .plot-card {
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    #status {
-      padding: 4px 10px;
-      color: #62737d;
-      border-bottom: 1px solid #edf1f3;
-      font-size: 12px;
-    }
-    #status.error { color: #b42318; background: #fff2f0; }
-    #plot {
-      flex: 1;
-      min-height: 0;
-      padding: 2px;
-      background: white;
-    }
-    #plot svg { display: block; width: 100%; height: 100%; }
-    .info {
-      min-height: 40px;
-      max-height: 58px;
-      overflow: auto;
-      padding: 6px 10px;
-      color: #435660;
-      font-size: 12px;
-      line-height: 1.4;
-      white-space: pre-wrap;
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <header>
-      <div>
-        <h1>交互式函数绘图器</h1>
-        <p>支持一次、二次、三次和简单分式函数；坐标点绘制在坐标轴上。</p>
-      </div>
-      <div class="badge">SVG 矢量显示</div>
-    </header>
-
-    <section class="controls">
-      <div class="expression-row">
-        <label for="expression">函数</label>
-        <input id="expression" type="text" value="y=x^3-3x+1"
-               spellcheck="false" autocomplete="off">
-        <button id="draw" class="primary">绘制图像</button>
-        <button id="save" disabled>保存 SVG</button>
-      </div>
-      <div class="options">
-        <label class="check">
-          <input id="auto" type="checkbox" checked> 自动范围
-        </label>
-        <label>x 最小 <input id="xmin" type="number" value="-4" step="any" disabled></label>
-        <label>x 最大 <input id="xmax" type="number" value="4" step="any" disabled></label>
-        <div class="examples">
-          <span>示例：</span>
-          <button data-expr="y=2x+1">一次</button>
-          <button data-expr="y=x^2-3x+2">二次</button>
-          <button data-expr="y=x^3-3x+1">三次</button>
-          <button data-expr="y=1/x">1/x</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="plot-card">
-      <div id="status">准备绘制</div>
-      <div id="plot"></div>
-    </section>
-
-    <section id="details" class="info">函数信息会显示在这里。</section>
-  </main>
-
-  <script>
-    const expressionInput = document.getElementById("expression");
-    const autoRange = document.getElementById("auto");
-    const xminInput = document.getElementById("xmin");
-    const xmaxInput = document.getElementById("xmax");
-    const plotBox = document.getElementById("plot");
-    const statusBox = document.getElementById("status");
-    const detailsBox = document.getElementById("details");
-    const saveButton = document.getElementById("save");
-    let currentSvg = "";
-
-    function setAutoRangeState() {
-      const disabled = autoRange.checked;
-      xminInput.disabled = disabled;
-      xmaxInput.disabled = disabled;
-    }
-
-    function setStatus(message, isError = false) {
-      statusBox.textContent = message;
-      statusBox.classList.toggle("error", isError);
-    }
-
-    async function drawPlot() {
-      setStatus("正在生成矢量图像…");
-      saveButton.disabled = true;
-      const payload = {
-        expression: expressionInput.value,
-        xmin: autoRange.checked ? null : Number(xminInput.value),
-        xmax: autoRange.checked ? null : Number(xmaxInput.value)
-      };
-      try {
-        const response = await fetch("/api/plot", {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify(payload)
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "绘制失败");
-        currentSvg = data.svg;
-        plotBox.innerHTML = currentSvg;
-        xminInput.value = data.xmin;
-        xmaxInput.value = data.xmax;
-        detailsBox.textContent = data.details;
-        saveButton.disabled = false;
-        setStatus("绘制完成");
-      } catch (error) {
-        setStatus(error.message, true);
-      }
-    }
-
-    document.getElementById("draw").addEventListener("click", drawPlot);
-    expressionInput.addEventListener("keydown", event => {
-      if (event.key === "Enter") drawPlot();
-    });
-    autoRange.addEventListener("change", setAutoRangeState);
-    document.querySelectorAll("[data-expr]").forEach(button => {
-      button.addEventListener("click", () => {
-        expressionInput.value = button.dataset.expr;
-        drawPlot();
-      });
-    });
-    saveButton.addEventListener("click", () => {
-      if (!currentSvg) return;
-      const blob = new Blob([currentSvg], {type: "image/svg+xml"});
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = "function_plot.svg";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    });
-
-    const initialExpression = new URLSearchParams(location.search).get("expr");
-    if (initialExpression) expressionInput.value = initialExpression;
-    setAutoRangeState();
-    drawPlot();
-  </script>
-</body>
-</html>
-"""
+    if isinstance(initial_expressions, str):
+        initial_expressions = [initial_expressions]
+    initial_values = list(initial_expressions or [])[:MAX_FUNCTIONS]
+    web_root = Path(__file__).resolve().with_name("web")
 
     render_lock = threading.Lock()
 
     class PlotHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             path = urllib.parse.urlparse(self.path).path
-            if path in {"/", "/index.html"}:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(page.encode("utf-8"))
-                return
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
                 return
-            self.send_error(404)
+            relative_path = "index.html" if path in {"", "/"} else path.lstrip("/")
+            candidate = (web_root / relative_path).resolve()
+            if (
+                not candidate.is_relative_to(web_root)
+                or not candidate.is_file()
+            ):
+                self.send_error(404)
+                return
+
+            content_type = mimetypes.guess_type(candidate.name)[0]
+            if content_type is None:
+                content_type = "application/octet-stream"
+            if content_type.startswith("text/"):
+                content_type += "; charset=utf-8"
+            content = candidate.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
 
         def do_POST(self) -> None:
             if urllib.parse.urlparse(self.path).path != "/api/plot":
@@ -1187,22 +1097,30 @@ def launch_gui(initial_expression: str | None = None) -> None:
                 if content_length <= 0 or content_length > 100_000:
                     raise ValueError("请求内容无效。")
                 payload = json.loads(self.rfile.read(content_length))
-                info = parse_function(str(payload.get("expression", "")))
+                raw_expressions = payload.get("expressions")
+                if not isinstance(raw_expressions, list):
+                    raw_expressions = [
+                        payload.get("expression", ""),
+                        payload.get("expression2", ""),
+                    ]
+                infos = parse_functions(
+                    [str(expression) for expression in raw_expressions]
+                )
 
                 if payload.get("xmin") is None or payload.get("xmax") is None:
-                    xmin, xmax = suggested_x_range(info)
+                    xmin, xmax = suggested_range_for_functions(infos)
                 else:
                     xmin = float(payload["xmin"])
                     xmax = float(payload["xmax"])
 
                 with render_lock:
-                    svg = render_function_svg(info, xmin, xmax)
+                    svg = render_functions_svg(infos, xmin, xmax)
                 response = {
                     "svg": svg,
                     "xmin": xmin,
                     "xmax": xmax,
                     "details": (
-                        f"{describe(info)}\n"
+                        f"{describe_functions(infos)}\n"
                         f"显示范围：x ∈ [{xmin:g}, {xmax:g}]"
                     ),
                 }
@@ -1238,9 +1156,16 @@ def launch_gui(initial_expression: str | None = None) -> None:
     if server is None:
         raise RuntimeError("无法启动本地绘图服务，请检查端口是否被占用。")
 
-    query = ""
-    if initial_expression:
-        query = "?expr=" + urllib.parse.quote(initial_expression)
+    query_values = []
+    if initial_values:
+        query_values.append(
+            "expr=" + urllib.parse.quote(initial_values[0])
+        )
+    if len(initial_values) > 1:
+        query_values.append(
+            "expr2=" + urllib.parse.quote(initial_values[1])
+        )
+    query = "?" + "&".join(query_values) if query_values else ""
     url = f"http://127.0.0.1:{server.server_port}/{query}"
     print(f"交互式绘图页面：{url}")
     print("使用完毕后，在本终端按 Ctrl+C 停止服务。")
@@ -1256,12 +1181,16 @@ def launch_gui(initial_expression: str | None = None) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="输入最高三次的多项式或简单分式函数并绘制图像。"
+        description="输入一至两个最高三次的多项式或简单分式函数并绘制图像。"
     )
     parser.add_argument(
-        "expression",
-        nargs="?",
-        help="例如 y=x^3-3x+1 或 y=1/x；默认会用它打开交互窗口。",
+        "expressions",
+        nargs="*",
+        metavar="expression",
+        help=(
+            "可输入一至两个函数，例如 y=x^2-3x+2 y=2x-1；"
+            "默认会用它打开交互窗口。"
+        ),
     )
     parser.add_argument(
         "--xmin", type=float, help="x 范围最小值，默认根据函数自动选择"
@@ -1286,8 +1215,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    args = build_parser().parse_args()
-    expression = args.expression
+    parser = build_parser()
+    args = parser.parse_args()
+    expressions = args.expressions
+    if len(expressions) > MAX_FUNCTIONS:
+        parser.error(f"最多可以输入 {MAX_FUNCTIONS} 个函数。")
     cli_options_used = any(
         (
             args.xmin is not None,
@@ -1297,34 +1229,34 @@ def main() -> int:
             args.samples != 1000,
         )
     )
-    should_open_gui = args.gui or expression is None or not cli_options_used
+    should_open_gui = args.gui or not expressions or not cli_options_used
 
     if should_open_gui:
         try:
             if args.tk:
-                launch_tk_gui(expression)
+                launch_tk_gui(expressions)
             else:
-                launch_gui(expression)
+                launch_gui(expressions)
             return 0
         except RuntimeError as exc:
             print(f"错误：{exc}")
-            if expression is not None:
+            if expressions:
                 return 1
 
-    if expression is None:
+    if not expressions:
         try:
-            expression = input(
+            expressions = [input(
                 "请输入函数，例如 y=x^3-3x+1 或 y=1/x：\n> "
-            )
+            )]
         except EOFError:
             return 1
 
     try:
-        info = parse_function(expression)
-        print(describe(info))
-        default_xmin, default_xmax = suggested_x_range(info)
-        plot_function(
-            info,
+        infos = parse_functions(expressions)
+        print(describe_functions(infos))
+        default_xmin, default_xmax = suggested_range_for_functions(infos)
+        plot_functions(
+            infos,
             xmin=args.xmin if args.xmin is not None else default_xmin,
             xmax=args.xmax if args.xmax is not None else default_xmax,
             save_path=args.save,

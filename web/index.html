@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>函数绘图器</title>
+  <link rel="stylesheet" href="vendor/mathlive/mathlive-fonts.css">
+  <link rel="stylesheet" href="vendor/jsxgraph/jsxgraph.css">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="vendor/mathlive/mathlive.min.js"></script>
+  <script defer src="vendor/mathjs/math.js"></script>
+  <script defer src="vendor/jsxgraph/jsxgraphcore.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <section class="editor" aria-label="函数公式编辑器">
+      <div class="app-title">
+        <h1>函数绘图器</h1>
+        <p>浏览器内解析、计算和绘制，<br>公式可以像文字一样直接编辑。</p>
+        <span class="app-stack">MathLive · math.js · JSXGraph</span>
+      </div>
+
+      <aside class="range-panel">
+        <label class="check auto-range">
+          <input id="auto-range" type="checkbox" checked>
+          自动选择 x 范围
+        </label>
+        <div class="range-inputs">
+          <label for="xmin">x 最小</label>
+          <input id="xmin" type="number" value="-10" step="any" disabled>
+          <label for="xmax">x 最大</label>
+          <input id="xmax" type="number" value="10" step="any" disabled>
+        </div>
+      </aside>
+
+      <div class="formula-panel">
+        <div class="formula-grid">
+          <div class="formula-row">
+            <span class="function-dot blue" aria-hidden="true"></span>
+            <label for="formula1">f₁(x) =</label>
+            <math-field id="formula1" class="formula-field"
+              aria-label="第一个函数">x^3-3x+1</math-field>
+          </div>
+
+          <div class="formula-row">
+            <span class="function-dot red" aria-hidden="true"></span>
+            <label for="formula2">f₂(x) =</label>
+            <math-field id="formula2" class="formula-field"
+              aria-label="第二个函数，可选"></math-field>
+          </div>
+        </div>
+
+        <div class="editor-tools">
+          <button id="math-keyboard" class="quick" type="button">数学键盘</button>
+
+          <div class="examples" aria-label="公式示例">
+            <button type="button" data-example="x^2-3x+2">二次函数</button>
+            <button type="button" data-example="x^3-3x+1">三次函数</button>
+            <button type="button" data-example="1/x">1/x</button>
+            <button type="button" data-example="x^2-3x+2" data-example2="2x-1">双函数</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="draw" class="primary" type="button">绘制图像</button>
+    </section>
+
+    <section class="plot-card" aria-label="函数图像">
+      <div class="plot-toolbar">
+        <div id="status" class="status">正在准备绘图引擎…</div>
+        <div id="coordinate" class="coordinate">点击图像显示坐标</div>
+        <div class="view-actions">
+          <button id="zoom-out" type="button" title="缩小">−</button>
+          <button id="zoom-fit" type="button" title="恢复完整范围">适应</button>
+          <button id="zoom-in" type="button" title="放大">＋</button>
+          <button id="save-svg" type="button">保存 SVG</button>
+        </div>
+      </div>
+      <div id="board" class="board"></div>
+    </section>
+  </main>
+</body>
+</html>

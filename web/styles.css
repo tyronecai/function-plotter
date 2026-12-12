@@ -1,0 +1,396 @@
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC",
+               "Microsoft YaHei", sans-serif;
+  color: #1d2b34;
+  background: #edf2f5;
+  --blue: #1769c2;
+  --red: #d1495b;
+  --line: #d8e1e7;
+  --muted: #667985;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(23, 105, 194, .09), transparent 30%),
+    #edf2f5;
+}
+
+main {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+}
+
+button, input { font: inherit; }
+
+button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #c8d4dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #253640;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, transform .12s ease;
+}
+
+button:hover {
+  background: #f4f8fb;
+  border-color: #aebfc9;
+}
+
+button:active { transform: translateY(1px); }
+
+button:disabled {
+  opacity: .45;
+  cursor: default;
+  transform: none;
+}
+
+button.primary {
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
+  font-weight: 600;
+}
+
+button.primary:hover { background: #1059a5; }
+
+button.quiet {
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+h1 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.15;
+  white-space: nowrap;
+  letter-spacing: .01em;
+}
+
+.editor, .plot-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 3px 12px rgba(29, 43, 52, .05);
+}
+
+.editor {
+  display: grid;
+  grid-template-columns: auto 190px minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 7px;
+  padding: 4px 8px;
+}
+
+.app-title {
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border: 1px solid #dfe7ec;
+  border-radius: 9px;
+  background: #f7fafc;
+}
+
+.app-title p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.app-stack {
+  margin-top: 2px;
+  color: #357257;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+
+.range-panel {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border: 1px solid #dfe7ec;
+  border-radius: 9px;
+  background: #f7fafc;
+}
+
+.auto-range {
+  color: #334d5c;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.range-inputs {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 7px;
+}
+
+.range-inputs label {
+  color: #647782;
+  font-size: 11px;
+}
+
+.range-inputs input {
+  width: 100%;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #cbd7df;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.formula-panel {
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid #dfe7ec;
+  border-radius: 9px;
+  background: #f7fafc;
+}
+
+.formula-grid,
+.editor-tools {
+  grid-column: 1;
+}
+
+.formula-grid {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.editor > #draw {
+  grid-column: 4;
+  align-self: center;
+  width: 96px;
+  height: 44px;
+  padding: 0 10px;
+}
+
+.formula-row {
+  display: contents;
+}
+
+.formula-grid > .formula-row:first-child > * { grid-row: 1; }
+.formula-grid > .formula-row:nth-child(2) > * { grid-row: 2; }
+.formula-row > .function-dot { grid-column: 1; }
+.formula-row > label { grid-column: 2; }
+.formula-row > .formula-field { grid-column: 3; }
+
+.formula-row label {
+  color: #425762;
+  font: 13px "KaTeX_Main", ui-serif, Georgia, serif;
+  white-space: nowrap;
+}
+
+.function-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.function-dot.blue { background: var(--blue); }
+.function-dot.red { background: var(--red); }
+
+.formula-field {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 9px;
+  border: 1px solid #cbd7df;
+  border-radius: 7px;
+  background: #fbfdfe;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.formula-field::part(menu-toggle),
+.formula-field::part(virtual-keyboard-toggle) {
+  display: none;
+}
+
+.formula-field:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(23, 105, 194, .12);
+}
+
+.editor-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #425762;
+  font-size: 12px;
+}
+
+.range-panel input:disabled {
+  color: #8998a1;
+  background: #edf2f4;
+}
+
+.editor-tools button.quick,
+.examples button {
+  height: 21px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.examples {
+  display: flex;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.plot-card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.plot-toolbar {
+  min-height: 32px;
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 8px 3px 11px;
+  border-bottom: 1px solid #e9eef1;
+  background: #fff;
+}
+
+.status {
+  min-width: 0;
+  overflow: hidden;
+  color: #687b85;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status.error { color: #b42318; }
+
+.coordinate {
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: #315b78;
+  background: #eef6fc;
+  font: 12px ui-monospace, "SFMono-Regular", Menlo, monospace;
+  white-space: nowrap;
+}
+
+.view-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.view-actions button {
+  height: 24px;
+  min-width: 29px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.board {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: white;
+  touch-action: none;
+}
+
+.board .JXGtext {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC",
+               "Microsoft YaHei", sans-serif !important;
+}
+
+#board path[stroke="#cfdae1"],
+#board line[stroke="#cfdae1"] {
+  stroke-dasharray: 10 7;
+}
+
+@media (max-width: 780px) {
+  main { padding: 7px; }
+  .editor {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .app-title {
+    width: auto;
+    padding: 0 2px;
+  }
+  .range-panel {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .range-inputs {
+    grid-template-columns: auto minmax(45px, 1fr) auto minmax(45px, 1fr);
+  }
+  .editor > #draw {
+    grid-column: 1;
+    width: 100%;
+  }
+  .formula-row {
+    display: contents;
+  }
+  .formula-grid {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .formula-grid .function-dot { display: none; }
+  .formula-row > label { grid-column: 1; }
+  .formula-row > .formula-field { grid-column: 2; }
+  .editor-tools { flex-wrap: wrap; }
+  .examples { margin-left: 0; }
+  .plot-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .coordinate {
+    grid-column: 1 / 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .view-actions {
+    grid-column: 2 / 3;
+    grid-row: 1 / 3;
+  }
+}
