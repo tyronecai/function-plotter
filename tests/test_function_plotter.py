@@ -1,4 +1,5 @@
 import json
+import math
 import unittest
 from pathlib import Path
 from xml.etree import ElementTree
@@ -42,6 +43,27 @@ class FunctionParsingTests(unittest.TestCase):
 
         self.assertLessEqual(xmin, 0.5)
         self.assertGreaterEqual(xmax, 2)
+
+    def test_parse_trigonometric_functions_and_ctan_alias(self):
+        infos = parse_functions(["y=sin(x)", "y=ctan(x)"])
+
+        self.assertEqual(
+            [info.kind for info in infos],
+            ["三角函数", "三角函数"],
+        )
+        self.assertEqual(str(infos[0].expression), "sin(x)")
+        self.assertEqual(infos[0].trig_family, "sin")
+        self.assertEqual(str(infos[1].expression), "cot(x)")
+        self.assertEqual(infos[1].trig_family, "cot")
+        self.assertIsNone(infos[1].y_intercept)
+
+    def test_trigonometric_default_range_uses_two_periods(self):
+        infos = parse_functions(["y=cos(x)"])
+
+        xmin, xmax = suggested_range_for_functions(infos)
+
+        self.assertAlmostEqual(xmin, -2 * math.pi)
+        self.assertAlmostEqual(xmax, 2 * math.pi)
 
 
 class SvgRenderingTests(unittest.TestCase):
@@ -133,6 +155,31 @@ class SvgRenderingTests(unittest.TestCase):
         self.assertAlmostEqual(x_ticks[1] - x_ticks[0], 1.0, places=9)
         self.assertIn(1.0, x_ticks)
 
+    def test_tangent_is_split_at_vertical_asymptotes(self):
+        figure = Figure(figsize=(8, 6), dpi=100)
+        FigureCanvasAgg(figure)
+        axes = figure.add_subplot(111)
+        draw_functions(
+            axes,
+            parse_functions(["y=tan(x)"]),
+            -2 * math.pi,
+            2 * math.pi,
+        )
+        figure.canvas.draw()
+
+        curves = [line for line in axes.lines if len(line.get_xdata()) > 2]
+        asymptotes = [
+            -3 * math.pi / 2,
+            -math.pi / 2,
+            math.pi / 2,
+            3 * math.pi / 2,
+        ]
+        self.assertEqual(len(curves), 5)
+        for curve in curves:
+            xs = curve.get_xdata()
+            for asymptote in asymptotes:
+                self.assertFalse(xs.min() < asymptote < xs.max())
+
 
 class BrowserFrontendTests(unittest.TestCase):
     def test_browser_frontend_uses_local_supported_libraries(self):
@@ -159,6 +206,14 @@ class BrowserFrontendTests(unittest.TestCase):
         self.assertIn("findCriticalPoints", app)
         self.assertIn("analyzeFunction", app)
         self.assertIn("fittedHalfWidth", app)
+        self.assertIn(
+            'const ALLOWED_FUNCTIONS = new Set(["sin", "cos", "tan", "cot"]);',
+            app,
+        )
+        self.assertIn('data-example="sin(x)"', index)
+        self.assertIn('data-example="cos(x)"', index)
+        self.assertIn('data-example="tan(x)"', index)
+        self.assertIn('data-example="ctan(x)"', index)
         self.assertIn(
             "grid-template-columns: auto 190px minmax(0, 1fr) auto",
             styles,

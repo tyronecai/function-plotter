@@ -4,6 +4,7 @@
   const COLORS = ["#1769c2", "#d1495b"];
   const COLOR_NAMES = ["蓝色", "红色"];
   const DEFAULT_X_RANGE = [-10, 10];
+  const ALLOWED_FUNCTIONS = new Set(["sin", "cos", "tan", "cot"]);
 
   const formulaFields = [
     document.getElementById("formula1"),
@@ -57,7 +58,11 @@
       .replaceAll("³", "^3")
       .replaceAll("**", "^")
       .replace(/\s+/g, "")
-      .replace(/^(?:y|f\(x\))=/i, "");
+      .replace(/^(?:y|f\(x\))=/i, "")
+      .replace(/\\operatorname\{([a-z]+)\}/gi, "$1")
+      .replace(/\\(sin|cos|tan|cot|ctan|cotan|ctg)/gi, "$1")
+      .replace(/(?:ctan|cotan|ctg)(?=\()/gi, "cot")
+      .toLowerCase();
   }
 
   function toRealNumber(value) {
@@ -77,9 +82,9 @@
     const ascii = field.getValue("ascii-math");
     const expression = normalizeExpression(ascii);
     if (!expression) return null;
-    if (!/^[0-9x+\-*/^().]+$/.test(expression)) {
+    if (!/^[0-9a-z+\-*/^().]+$/.test(expression)) {
       throw new Error(
-        `函数 ${index + 1} 只支持数字、x、括号和 + - * / ^。`
+        `函数 ${index + 1} 只支持 x、sin、cos、tan、cot（或 ctan）以及数字、括号和 + - * / ^。`
       );
     }
 
@@ -90,13 +95,42 @@
       throw new Error(`函数 ${index + 1} 公式格式不正确：${error.message}`);
     }
 
-    const symbols = new Set();
-    node.traverse(child => {
-      if (child.isSymbolNode) symbols.add(child.name);
-    });
-    if ([...symbols].some(symbol => symbol !== "x")) {
-      throw new Error(`函数 ${index + 1} 里只能使用变量 x。`);
-    }
+    const validateNode = child => {
+      if (child.isFunctionNode) {
+        if (
+          !child.fn?.isSymbolNode ||
+          !ALLOWED_FUNCTIONS.has(child.fn.name)
+        ) {
+          throw new Error(
+            `函数 ${index + 1} 只支持 sin、cos、tan、cot（或 ctan）。`
+          );
+        }
+        if (child.args.length !== 1) {
+          throw new Error(`函数 ${index + 1} 中的三角函数只能接受一个自变量。`);
+        }
+        validateNode(child.args[0]);
+        return;
+      }
+      if (child.isSymbolNode) {
+        if (child.name !== "x") {
+          throw new Error(`函数 ${index + 1} 里只能使用变量 x。`);
+        }
+        return;
+      }
+      if (child.isConstantNode) return;
+      if (child.isOperatorNode) {
+        child.args.forEach(validateNode);
+        return;
+      }
+      if (child.isParenthesisNode) {
+        validateNode(child.content);
+        return;
+      }
+      throw new Error(
+        `函数 ${index + 1} 只支持 x、sin、cos、tan、cot（或 ctan）以及基本四则运算。`
+      );
+    };
+    validateNode(node);
 
     const compiled = node.compile();
     const evaluate = x => {

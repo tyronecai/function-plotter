@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot one or two polynomials or simple rational functions on shared axes.
+"""Plot polynomials, rational, or trigonometric functions on shared axes.
 
 Examples:
     python3 function_plotter.py "y=2x+1"
@@ -7,12 +7,15 @@ Examples:
     python3 function_plotter.py "f(x)=-x^2+2x+1" --save parabola.png --no-show
     python3 function_plotter.py "y=x^3-3x+1" --save cubic.png --no-show
     python3 function_plotter.py "y=1/x" --save reciprocal.png --no-show
+    python3 function_plotter.py "y=sin(x)" --save sine.png --no-show
+    python3 function_plotter.py "y=tan(x)" "y=ctan(x)" --save tangent.png --no-show
     python3 function_plotter.py "y=x^2-3x+2" "y=2x-1" --save compare.png --no-show
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -56,6 +59,7 @@ class FunctionInfo:
     vertex: tuple[sp.Expr, sp.Expr] | None
     singularities: tuple[sp.Expr, ...]
     y_intercept: sp.Expr | None
+    trig_family: str | None = None
 
 
 def normalize_input(text: str) -> tuple[str, str | None]:
@@ -92,7 +96,8 @@ def normalize_input(text: str) -> tuple[str, str | None]:
                 "等号左边只能写 y 或 f(x)，例如 y=2x+1 或 f(x)=x^2-1。"
             )
 
-    rhs = re.sub(r"\s+", "", rhs).replace("X", "x")
+    rhs = re.sub(r"\s+", "", rhs).replace("X", "x").lower()
+    rhs = re.sub(r"(?:ctan|cotan|ctg)(?=\()", "cot", rhs)
     if not rhs:
         raise ExpressionError("等号右边没有表达式。")
     return rhs, lhs
@@ -123,18 +128,56 @@ def _has_real_coefficients(polynomial: sp.Poly) -> bool:
     return all(coefficient.is_real is True for coefficient in polynomial.all_coeffs())
 
 
+def _trig_family(expression: sp.Expr) -> str | None:
+    """Return the plain trigonometric function name when it has no transform."""
+    for name, function in (
+        ("sin", sp.sin),
+        ("cos", sp.cos),
+        ("tan", sp.tan),
+        ("cot", sp.cot),
+    ):
+        if expression == function(X):
+            return name
+    return None
+
+
+def _periodic_points(
+    offset: float,
+    period: float,
+    xmin: float,
+    xmax: float,
+) -> list[float]:
+    """List points offset + k * period strictly inside the visible range."""
+    first = math.ceil((xmin - offset) / period)
+    last = math.floor((xmax - offset) / period)
+    points: list[float] = []
+    for k in range(first, last + 1):
+        value = offset + k * period
+        if xmin < value < xmax:
+            points.append(value)
+    return points
+
+
 def parse_function(text: str) -> FunctionInfo:
-    """Parse and validate a linear, quadratic, or simple rational expression."""
+    """Parse and validate a polynomial, rational, or trigonometric expression."""
     rhs, _ = normalize_input(text)
-    if not re.fullmatch(r"[0-9x+\-*/^().]+", rhs):
+    rhs_without_trig_calls = re.sub(r"(?:sin|cos|tan|cot)(?=\()", "", rhs)
+    if not re.fullmatch(r"[0-9x+\-*/^().]+", rhs_without_trig_calls):
         raise ExpressionError(
-            "只支持数字、x、括号和 + - * / ^，例如 y=2x+1 或 y=x^2-3x+2。"
+            "只支持数字、x、sin/cos/tan/cot（ctan）、括号和 + - * / ^，"
+            "例如 y=sin(x) 或 y=x^2-3x+2。"
         )
 
     try:
         expression = parse_expr(
             rhs,
-            local_dict={"x": X},
+            local_dict={
+                "x": X,
+                "sin": sp.sin,
+                "cos": sp.cos,
+                "tan": sp.tan,
+                "cot": sp.cot,
+            },
             transformations=PARSE_TRANSFORMS,
             evaluate=True,
         )
@@ -146,6 +189,30 @@ def parse_function(text: str) -> FunctionInfo:
         raise ExpressionError("表达式里只能使用变量 x。")
     if expression.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
         raise ExpressionError("表达式中存在无定义的结果，请检查分母是否为零。")
+
+    if expression.has(sp.sin, sp.cos, sp.tan, sp.cot):
+        y_intercept = None
+        value = sp.simplify(expression.subs(X, 0))
+        if (
+            not value.has(sp.zoo, sp.nan, sp.oo, -sp.oo)
+            and value.is_finite is not False
+        ):
+            y_intercept = value
+
+        return FunctionInfo(
+            expression=expression,
+            kind="三角函数",
+            degree=None,
+            d=None,
+            a=None,
+            b=None,
+            c=None,
+            roots=(),
+            vertex=None,
+            singularities=(),
+            y_intercept=y_intercept,
+            trig_family=_trig_family(expression),
+        )
 
     if expression.is_polynomial(X):
         polynomial = sp.Poly(expression, X)
@@ -188,7 +255,7 @@ def parse_function(text: str) -> FunctionInfo:
 
     if not expression.is_rational_function(X):
         raise ExpressionError(
-            "只支持由数字、x、括号和 + - * / ^ 组成的整式或简单分式函数。"
+            "只支持数字、x、三角函数、括号和 + - * / ^ 组成的函数。"
         )
 
     numerator, denominator = sp.fraction(sp.cancel(expression))
@@ -307,6 +374,10 @@ def _format_polynomial(info: FunctionInfo) -> str:
 
 def suggested_x_range(info: FunctionInfo) -> tuple[float, float]:
     """Choose a useful default view around the function's key features."""
+    if info.kind == "三角函数":
+        half_width = 2 * math.pi
+        return -half_width, half_width
+
     if info.kind == "分式函数":
         if not info.singularities and not info.roots:
             return -10.0, 10.0
@@ -346,9 +417,14 @@ def suggested_range_for_functions(
         raise ValueError("至少需要一个函数才能选择显示范围。")
     if len(infos) == 1:
         return suggested_x_range(infos[0])
+    if all(info.kind == "三角函数" for info in infos):
+        half_width = 2 * math.pi
+        return -half_width, half_width
 
     feature_xs: list[float] = []
     for info in infos:
+        if info.kind == "三角函数":
+            feature_xs.extend((-2 * math.pi, 2 * math.pi))
         feature_xs.extend(float(root) for root in info.roots)
         feature_xs.extend(float(value) for value in info.singularities)
         if info.vertex is not None:
@@ -377,7 +453,28 @@ def describe(info: FunctionInfo) -> str:
     else:
         lines.append("与 y 轴交点：无（x=0 不在定义域内）")
 
-    if info.roots:
+    if info.kind == "三角函数":
+        trig_details = {
+            "sin": ("2π", "与 x 轴交点：x = kπ（k 为整数）", None),
+            "cos": ("2π", "与 x 轴交点：x = π/2 + kπ（k 为整数）", None),
+            "tan": (
+                "π",
+                "与 x 轴交点：x = kπ（k 为整数）",
+                "竖直渐近线：x = π/2 + kπ（k 为整数）",
+            ),
+            "cot": (
+                "π",
+                "与 x 轴交点：x = π/2 + kπ（k 为整数）",
+                "竖直渐近线：x = kπ（k 为整数）",
+            ),
+        }.get(info.trig_family)
+        if trig_details is not None:
+            period, root_text, asymptote_text = trig_details
+            lines.append(f"周期：{period}")
+            lines.append(root_text)
+            if asymptote_text is not None:
+                lines.append(asymptote_text)
+    elif info.roots:
         root_text = "，".join(
             f"({_number(root)}, 0)" for root in info.roots
         )
@@ -407,6 +504,22 @@ def describe_functions(infos: Sequence[FunctionInfo]) -> str:
     return "\n\n".join(
         f"函数 {index}（{FUNCTION_COLOR_NAMES[index - 1]}）：\n{describe(info)}"
         for index, info in enumerate(infos, start=1)
+    )
+
+
+def _singularities_in_range(
+    info: FunctionInfo,
+    xmin: float,
+    xmax: float,
+) -> list[float]:
+    if info.trig_family == "tan":
+        return _periodic_points(math.pi / 2, math.pi, xmin, xmax)
+    if info.trig_family == "cot":
+        return _periodic_points(0.0, math.pi, xmin, xmax)
+    return sorted(
+        float(value)
+        for value in info.singularities
+        if xmin < float(value) < xmax
     )
 
 
@@ -440,11 +553,7 @@ def draw_functions(
     for function_index, info in enumerate(infos):
         color = FUNCTION_COLORS[function_index]
         func = sp.lambdify(X, info.expression, modules=["numpy"])
-        singularities = sorted(
-            float(value)
-            for value in info.singularities
-            if xmin < float(value) < xmax
-        )
+        singularities = _singularities_in_range(info, xmin, xmax)
         boundaries = [xmin, *singularities, xmax]
         labelled = False
 
@@ -471,15 +580,52 @@ def draw_functions(
                     if len(infos) > 1
                     else rf"$y = {sp.latex(info.expression)}$"
                 )
-                ax.plot(
-                    xs[finite],
-                    ys[finite],
-                    color=color,
-                    linewidth=2.5,
-                    label=None if labelled else equation_label,
-                )
-                labelled = True
-                all_visible_ys.extend(ys[finite].tolist())
+                segments: list[tuple[np.ndarray, np.ndarray]] = []
+                if info.kind == "三角函数":
+                    typical = float(np.percentile(np.abs(ys[finite]), 85))
+                    jump_limit = max(25.0, typical * 20.0)
+                    segment_start = 0
+                    for sample_index in range(1, len(xs)):
+                        disconnected = (
+                            not finite[sample_index]
+                            or not finite[sample_index - 1]
+                            or (
+                                ys[sample_index] * ys[sample_index - 1] < 0
+                                and abs(ys[sample_index] - ys[sample_index - 1])
+                                > jump_limit
+                            )
+                        )
+                        if disconnected:
+                            segment_mask = finite[segment_start:sample_index]
+                            if segment_mask.any():
+                                segments.append(
+                                    (
+                                        xs[segment_start:sample_index][segment_mask],
+                                        ys[segment_start:sample_index][segment_mask],
+                                    )
+                                )
+                            segment_start = sample_index
+                    segment_mask = finite[segment_start:]
+                    if segment_mask.any():
+                        segments.append(
+                            (
+                                xs[segment_start:][segment_mask],
+                                ys[segment_start:][segment_mask],
+                            )
+                        )
+                else:
+                    segments.append((xs[finite], ys[finite]))
+
+                for segment_xs, segment_ys in segments:
+                    ax.plot(
+                        segment_xs,
+                        segment_ys,
+                        color=color,
+                        linewidth=2.5,
+                        label=None if labelled else equation_label,
+                    )
+                    labelled = True
+                    all_visible_ys.extend(segment_ys.tolist())
 
         for singularity in singularities:
             ax.axvline(
@@ -513,9 +659,14 @@ def draw_functions(
                 )
                 vertex_labelled = True
 
-        visible_roots = [
-            float(root) for root in info.roots if xmin <= float(root) <= xmax
-        ]
+        if info.trig_family in {"sin", "tan"}:
+            visible_roots = _periodic_points(0.0, math.pi, xmin, xmax)
+        elif info.trig_family in {"cos", "cot"}:
+            visible_roots = _periodic_points(math.pi / 2, math.pi, xmin, xmax)
+        else:
+            visible_roots = [
+                float(root) for root in info.roots if xmin <= float(root) <= xmax
+            ]
         y_intercept_visible = (
             info.y_intercept is not None and xmin <= 0 <= xmax
         )
@@ -586,7 +737,21 @@ def draw_functions(
 
     ax.margins(y=0.14)
     ax.set_xlim(xmin, xmax)
-    if any(info.kind == "分式函数" for info in infos) and all_visible_ys:
+    if any(info.kind == "三角函数" for info in infos) and all_visible_ys:
+        absolute_ys = np.abs(np.asarray(all_visible_ys, dtype=float))
+        absolute_ys = absolute_ys[np.isfinite(absolute_ys)]
+        robust_amplitude = (
+            float(np.percentile(absolute_ys, 85)) if absolute_ys.size else 1.0
+        )
+        figure_width, figure_height = ax.figure.get_size_inches()
+        aspect = max(0.5, float(figure_width) / max(float(figure_height), 1e-6))
+        half_height = max(
+            (xmax - xmin) / (2 * aspect),
+            robust_amplitude * 1.15,
+            2.5,
+        )
+        ax.set_ylim(-half_height, half_height)
+    elif any(info.kind == "分式函数" for info in infos) and all_visible_ys:
         low, high = np.percentile(all_visible_ys, [5, 95])
         low = min(float(low), 0.0, *visible_y_intercepts)
         high = max(float(high), 0.0, *visible_y_intercepts)
@@ -836,6 +1001,10 @@ def launch_tk_gui(
                 ("二次函数", "y=x^2-3x+2"),
                 ("三次函数", "y=x^3-3x+1"),
                 ("1/x", "y=1/x"),
+                ("sin", "y=sin(x)"),
+                ("cos", "y=cos(x)"),
+                ("tan", "y=tan(x)"),
+                ("ctan", "y=ctan(x)"),
             ):
                 ttk.Button(
                     examples,
@@ -1181,7 +1350,7 @@ def launch_gui(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="输入一至两个最高三次的多项式或简单分式函数并绘制图像。"
+        description="输入一至两个多项式、分式或三角函数并绘制图像。"
     )
     parser.add_argument(
         "expressions",
